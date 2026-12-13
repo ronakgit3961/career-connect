@@ -1,14 +1,13 @@
 import express from 'express';
 import { db } from '../db.js';
-import { optionalAuth } from '../middleware/auth.js';
+import { verifyToken, requireRole } from '../middleware/auth.js';
 
 const router = express.Router();
 
 // GET /api/saved-jobs
-router.get('/', optionalAuth, (req, res) => {
+router.get('/', verifyToken, requireRole(['seeker']), (req, res) => {
   try {
-    const userId = req.user ? req.user.id : 'user-seeker-1';
-    const rows = db.prepare('SELECT job_id FROM saved_jobs WHERE user_id = ?').all(userId);
+    const rows = db.prepare('SELECT job_id FROM saved_jobs WHERE user_id = ?').all(req.user.id);
     const savedJobIds = rows.map((r) => r.job_id);
 
     return res.json({
@@ -22,18 +21,21 @@ router.get('/', optionalAuth, (req, res) => {
 });
 
 // POST /api/saved-jobs/:jobId
-router.post('/:jobId', optionalAuth, (req, res) => {
+router.post('/:jobId', verifyToken, requireRole(['seeker']), (req, res) => {
   try {
-    const userId = req.user ? req.user.id : 'user-seeker-1';
     const { jobId } = req.params;
+    const job = db.prepare('SELECT id FROM jobs WHERE id = ?').get(jobId);
+    if (!job) {
+      return res.status(404).json({ success: false, message: `Job vacancy #${jobId} not found.` });
+    }
 
     const insert = db.prepare(`
       INSERT OR IGNORE INTO saved_jobs (user_id, job_id, created_at)
       VALUES (?, ?, ?)
     `);
-    insert.run(userId, jobId, new Date().toISOString());
+    insert.run(req.user.id, jobId, new Date().toISOString());
 
-    const rows = db.prepare('SELECT job_id FROM saved_jobs WHERE user_id = ?').all(userId);
+    const rows = db.prepare('SELECT job_id FROM saved_jobs WHERE user_id = ?').all(req.user.id);
     return res.json({
       success: true,
       message: 'Job bookmarked.',
@@ -46,14 +48,13 @@ router.post('/:jobId', optionalAuth, (req, res) => {
 });
 
 // DELETE /api/saved-jobs/:jobId
-router.delete('/:jobId', optionalAuth, (req, res) => {
+router.delete('/:jobId', verifyToken, requireRole(['seeker']), (req, res) => {
   try {
-    const userId = req.user ? req.user.id : 'user-seeker-1';
     const { jobId } = req.params;
 
-    db.prepare('DELETE FROM saved_jobs WHERE user_id = ? AND job_id = ?').run(userId, jobId);
+    db.prepare('DELETE FROM saved_jobs WHERE user_id = ? AND job_id = ?').run(req.user.id, jobId);
 
-    const rows = db.prepare('SELECT job_id FROM saved_jobs WHERE user_id = ?').all(userId);
+    const rows = db.prepare('SELECT job_id FROM saved_jobs WHERE user_id = ?').all(req.user.id);
     return res.json({
       success: true,
       message: 'Job removed from bookmarks.',

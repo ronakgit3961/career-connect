@@ -1,9 +1,11 @@
 import express from 'express';
 import { db } from '../db.js';
+import { verifyToken, requireRole } from '../middleware/auth.js';
 
 const router = express.Router();
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-// POST /api/contact (Candidate Portfolio Contact Form)
+// POST /api/contact (Candidate Portfolio Contact Form - Public outreach)
 router.post('/', (req, res) => {
   try {
     const {
@@ -16,27 +18,27 @@ router.post('/', (req, res) => {
       message
     } = req.body;
 
-    if (!recruiterName || recruiterName.trim().length < 2) {
-      return res.status(400).json({ success: false, message: 'Recruiter name is required.' });
+    if (!recruiterName || String(recruiterName).trim().length < 2) {
+      return res.status(400).json({ success: false, message: 'Recruiter name is required (minimum 2 characters).' });
     }
 
-    if (!workEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(workEmail)) {
+    if (!workEmail || !EMAIL_REGEX.test(String(workEmail).trim())) {
       return res.status(400).json({ success: false, message: 'Valid work email is required.' });
     }
 
-    if (!companyName || companyName.trim().length < 2) {
+    if (!companyName || String(companyName).trim().length < 2) {
       return res.status(400).json({ success: false, message: 'Company name is required.' });
     }
 
-    if (!roleOffered || roleOffered.trim().length < 2) {
+    if (!roleOffered || String(roleOffered).trim().length < 2) {
       return res.status(400).json({ success: false, message: 'Role offered is required.' });
     }
 
-    if (!message || message.trim().length < 20) {
+    if (!message || String(message).trim().length < 20) {
       return res.status(400).json({ success: false, message: 'Message must be at least 20 characters.' });
     }
 
-    const id = `inquiry-${Date.now()}-${Math.random().toString(36).substring(7)}`;
+    const id = `inquiry-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
     const now = new Date().toISOString();
 
     const insert = db.prepare(`
@@ -48,13 +50,13 @@ router.post('/', (req, res) => {
 
     insert.run(
       id,
-      recruiterName.trim(),
-      workEmail.trim().toLowerCase(),
-      companyName.trim(),
-      roleOffered.trim(),
-      jobType,
-      estimatedSalary,
-      message.trim(),
+      String(recruiterName).trim().slice(0, 120),
+      String(workEmail).trim().toLowerCase().slice(0, 150),
+      String(companyName).trim().slice(0, 120),
+      String(roleOffered).trim().slice(0, 120),
+      String(jobType || 'Full-time').trim().slice(0, 60),
+      String(estimatedSalary || '').trim().slice(0, 100),
+      String(message).trim().slice(0, 2000),
       now
     );
 
@@ -71,10 +73,10 @@ router.post('/', (req, res) => {
   }
 });
 
-// GET /api/contact
-router.get('/', (req, res) => {
+// GET /api/contact (Recruiter Only - View incoming portfolio contact inquiries)
+router.get('/', verifyToken, requireRole(['recruiter']), (req, res) => {
   try {
-    const rows = db.prepare('SELECT * FROM contact_inquiries ORDER BY created_at DESC').all();
+    const rows = db.prepare('SELECT * FROM contact_inquiries ORDER BY created_at DESC LIMIT 50').all();
     return res.json({
       success: true,
       count: rows.length,

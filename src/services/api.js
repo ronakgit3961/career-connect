@@ -1,7 +1,7 @@
 // CareerConnect Real REST API Client
-// Handles authentication headers, error envelopes, and seamless backend communication
+// Handles authentication headers, network/server error envelopes, and backend communication
 
-const API_BASE = '/api';
+const API_BASE = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL) || '/api';
 
 const getAuthHeaders = () => {
   const headers = {
@@ -23,19 +23,46 @@ const getAuthHeaders = () => {
   return headers;
 };
 
+async function request(path, options = {}) {
+  let res;
+  try {
+    res = await fetch(`${API_BASE}${path}`, options);
+  } catch (networkErr) {
+    const error = new Error(
+      'Unable to reach the CareerConnect backend server. Please verify the API server is running and retry.'
+    );
+    error.isNetworkError = true;
+    error.cause = networkErr;
+    throw error;
+  }
+
+  return await handleResponse(res);
+}
+
 async function handleResponse(res) {
-  let data;
+  let data = null;
+  let isJson = false;
+
   try {
     data = await res.json();
+    isJson = true;
   } catch {
     data = null;
   }
 
   if (!res.ok) {
-    const errorMsg = data?.message || `HTTP ${res.status}: ${res.statusText}`;
+    const errorMsg = data?.message || `HTTP ${res.status}: ${res.statusText || 'Request failed'}`;
     const error = new Error(errorMsg);
     error.status = res.status;
     error.data = data;
+    error.isServerError = res.status >= 500;
+    throw error;
+  }
+
+  if (!isJson || data === null) {
+    const error = new Error('Invalid JSON response received from the CareerConnect server.');
+    error.status = res.status;
+    error.isInvalidResponse = true;
     throw error;
   }
 
@@ -54,173 +81,182 @@ export const api = {
     if (filters.minSalary) params.set('minSalary', filters.minSalary.toString());
     if (filters.sortBy) params.set('sortBy', filters.sortBy);
     if (filters.page) params.set('page', filters.page.toString());
-    params.set('limit', '100'); // Load up to 100 jobs for smooth client filtering
+    params.set('limit', '100');
 
-    const url = `${API_BASE}/jobs?${params.toString()}`;
-    const res = await fetch(url, {
+    const data = await request(`/jobs?${params.toString()}`, {
       method: 'GET',
       headers: getAuthHeaders()
     });
-    const data = await handleResponse(res);
     return data.jobs || [];
   },
 
   async fetchJobById(id) {
-    const res = await fetch(`${API_BASE}/jobs/${encodeURIComponent(id)}`, {
+    const data = await request(`/jobs/${encodeURIComponent(id)}`, {
       method: 'GET',
       headers: getAuthHeaders()
     });
-    const data = await handleResponse(res);
     return data.job;
   },
 
   async createJob(jobData) {
-    const res = await fetch(`${API_BASE}/jobs`, {
+    const data = await request('/jobs', {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify(jobData)
     });
-    const data = await handleResponse(res);
     return data.job;
   },
 
   async updateJob(id, jobData) {
-    const res = await fetch(`${API_BASE}/jobs/${encodeURIComponent(id)}`, {
+    const data = await request(`/jobs/${encodeURIComponent(id)}`, {
       method: 'PUT',
       headers: getAuthHeaders(),
       body: JSON.stringify(jobData)
     });
-    const data = await handleResponse(res);
     return data.job;
   },
 
   async deleteJob(id) {
-    const res = await fetch(`${API_BASE}/jobs/${encodeURIComponent(id)}`, {
+    return await request(`/jobs/${encodeURIComponent(id)}`, {
       method: 'DELETE',
       headers: getAuthHeaders()
     });
-    return await handleResponse(res);
   },
 
   async syncLiveJobs() {
-    const res = await fetch(`${API_BASE}/jobs/sync`, {
+    return await request('/jobs/sync', {
       method: 'POST',
       headers: getAuthHeaders()
     });
-    return await handleResponse(res);
   },
 
   // Applications
   async fetchApplications() {
-    const res = await fetch(`${API_BASE}/applications`, {
+    const data = await request('/applications', {
       method: 'GET',
       headers: getAuthHeaders()
     });
-    const data = await handleResponse(res);
     return data.applications || [];
   },
 
   async applyToJob(applicationData) {
-    const res = await fetch(`${API_BASE}/applications`, {
+    const data = await request('/applications', {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify(applicationData)
     });
-    const data = await handleResponse(res);
     return data.application;
   },
 
   async batchApply(cartItems, candidateData) {
-    const res = await fetch(`${API_BASE}/applications/batch`, {
+    const data = await request('/applications/batch', {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify({ cartItems, candidateData })
     });
-    const data = await handleResponse(res);
     return data.applications || [];
   },
 
+  async batchApplyDetailed(cartItems, candidateData) {
+    return await request('/applications/batch', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ cartItems, candidateData })
+    });
+  },
+
   async updateApplicationStatus(appId, newStatus) {
-    const res = await fetch(`${API_BASE}/applications/${encodeURIComponent(appId)}/status`, {
+    const data = await request(`/applications/${encodeURIComponent(appId)}/status`, {
       method: 'PATCH',
       headers: getAuthHeaders(),
       body: JSON.stringify({ status: newStatus })
     });
-    const data = await handleResponse(res);
     return data.application;
   },
 
   // Saved Jobs / Bookmarks
   async fetchSavedJobs() {
-    const res = await fetch(`${API_BASE}/saved-jobs`, {
+    const data = await request('/saved-jobs', {
       method: 'GET',
       headers: getAuthHeaders()
     });
-    const data = await handleResponse(res);
     return data.savedJobIds || [];
   },
 
   async toggleSavedJob(jobId, currentlySaved) {
     const method = currentlySaved ? 'DELETE' : 'POST';
-    const res = await fetch(`${API_BASE}/saved-jobs/${encodeURIComponent(jobId)}`, {
+    const data = await request(`/saved-jobs/${encodeURIComponent(jobId)}`, {
       method,
       headers: getAuthHeaders()
     });
-    const data = await handleResponse(res);
     return data.savedJobIds || [];
   },
 
   // Authentication
   async login(email, password) {
-    const res = await fetch(`${API_BASE}/auth/login`, {
+    return await request('/auth/login', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
       body: JSON.stringify({ email, password })
     });
-    return await handleResponse(res);
   },
 
   async register(userData) {
-    const res = await fetch(`${API_BASE}/auth/register`, {
+    return await request('/auth/register', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
       body: JSON.stringify(userData)
     });
-    return await handleResponse(res);
   },
 
   async getMe() {
-    const res = await fetch(`${API_BASE}/auth/me`, {
+    const data = await request('/auth/me', {
       method: 'GET',
       headers: getAuthHeaders()
     });
-    const data = await handleResponse(res);
     return data.user;
   },
 
   // Contact Inquiries (Candidate Portfolio)
   async submitContactInquiry(data) {
-    const res = await fetch(`${API_BASE}/contact`, {
+    return await request('/contact', {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify(data)
     });
-    return await handleResponse(res);
   },
 
   async fetchContactInquiries() {
-    const res = await fetch(`${API_BASE}/contact`, {
+    const data = await request('/contact', {
       method: 'GET',
       headers: getAuthHeaders()
     });
-    const data = await handleResponse(res);
     return data.inquiries || [];
+  },
+
+  // Portfolio Skills & Endorsements
+  async fetchPortfolioSkills() {
+    const data = await request('/portfolio/skills', {
+      method: 'GET',
+      headers: getAuthHeaders()
+    });
+    return data.skills || [];
+  },
+
+  async endorseSkill(skillName) {
+    const data = await request(`/portfolio/skills/${encodeURIComponent(skillName)}/endorse`, {
+      method: 'POST',
+      headers: getAuthHeaders()
+    });
+    return data.skill;
   },
 
   // Health
   async getHealth() {
-    const res = await fetch(`${API_BASE}/health`);
-    return await handleResponse(res);
+    return await request('/health', {
+      method: 'GET',
+      headers: { 'Accept': 'application/json' }
+    });
   }
 };
 

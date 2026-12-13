@@ -1,20 +1,31 @@
 import express from 'express';
 import { db } from '../db.js';
-import { optionalAuth, verifyToken, requireRole } from '../middleware/auth.js';
-import { syncExternalJobs } from '../externalJobs.js';
+import { verifyToken, requireRole } from '../middleware/auth.js';
+import { syncExternalJobs, stripHtml } from '../externalJobs.js';
 
 const router = express.Router();
+
+function safeJsonParse(raw, fallback = []) {
+  if (!raw) return fallback;
+  if (Array.isArray(raw)) return raw;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
 
 function formatJob(row) {
   if (!row) return null;
   return {
     ...row,
+    description: row.source === 'external' ? stripHtml(row.description) : row.description,
     featured: Boolean(row.featured),
     urgent: Boolean(row.urgent),
-    responsibilities: row.responsibilities ? JSON.parse(row.responsibilities) : [],
-    requirements: row.requirements ? JSON.parse(row.requirements) : [],
-    skills: row.skills ? JSON.parse(row.skills) : [],
-    perks: row.perks ? JSON.parse(row.perks) : [],
+    responsibilities: safeJsonParse(row.responsibilities, []),
+    requirements: safeJsonParse(row.requirements, []),
+    skills: safeJsonParse(row.skills, []),
+    perks: safeJsonParse(row.perks, []),
     minSalary: row.min_salary,
     maxSalary: row.max_salary,
     workplaceType: row.workplace_type,
@@ -23,6 +34,11 @@ function formatJob(row) {
     postedAt: row.created_at,
     externalUrl: row.external_url
   };
+}
+
+function sanitizeStringArray(arr) {
+  if (!Array.isArray(arr)) return [];
+  return arr.map((item) => String(item).trim()).filter(Boolean).slice(0, 30);
 }
 
 // GET /api/jobs
@@ -41,11 +57,11 @@ router.get('/', (req, res) => {
       limit = 50
     } = req.query;
 
-    let conditions = ['1=1'];
-    let params = [];
+    const conditions = ['1=1'];
+    const params = [];
 
-    if (search && search.trim()) {
-      const term = `%${search.trim().toLowerCase()}%`;
+    if (search && String(search).trim()) {
+      const term = `%${String(search).trim().toLowerCase()}%`;
       conditions.push('(LOWER(title) LIKE ? OR LOWER(company) LIKE ? OR LOWER(description) LIKE ? OR LOWER(skills) LIKE ?)');
       params.push(term, term, term, term);
     }
@@ -70,9 +86,10 @@ router.get('/', (req, res) => {
       params.push(jobType);
     }
 
-    if (Number(minSalary) > 0) {
+    const parsedMinSalary = Number(minSalary);
+    if (!Number.isNaN(parsedMinSalary) && parsedMinSalary > 0) {
       conditions.push('max_salary >= ?');
-      params.push(Number(minSalary));
+      params.push(parsedMinSalary);
     }
 
     if (source && source !== 'all') {
@@ -91,15 +108,16 @@ router.get('/', (req, res) => {
 
     const whereClause = conditions.join(' AND ');
 
-    // Total count
     const totalRow = db.prepare(`SELECT COUNT(*) as count FROM jobs WHERE ${whereClause}`).get(...params);
     const total = totalRow.count;
 
-    const pageNum = Math.max(1, parseInt(page, 10));
-    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10)));
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 50));
     const offset = (pageNum - 1) * limitNum;
 
-    const rows = db.prepare(`SELECT * FROM jobs WHERE ${whereClause} ${orderClause} LIMIT ? OFFSET ?`).all(...params, limitNum, offset);
+    const rows = db
+      .prepare(`SELECT * FROM jobs WHERE ${whereClause} ${orderClause} LIMIT ? OFFSET ?`)
+      .all(...params, limitNum, offset);
 
     const jobs = rows.map(formatJob);
 
@@ -137,8 +155,8 @@ router.get('/:id', (req, res) => {
   }
 });
 
-// POST /api/jobs (Create Vacancy)
-router.post('/', optionalAuth, (req, res) => {
+// POST /api/jobs (Recruiter Only - Create Vacancy)
+router.post('/', verifyToken, requireRole(['recruiter']), (req, res) => {
   try {
     const {
       title,
@@ -160,25 +178,34 @@ router.post('/', optionalAuth, (req, res) => {
       urgent = false
     } = req.body;
 
-    if (!title || title.trim().length < 4) {
+    if (!title || String(title).trim().length < 4) {
       return res.status(400).json({ success: false, message: 'Job title is required (minimum 4 characters).' });
     }
 
-    if (!company || company.trim().length < 2) {
+    if (!company || String(company).trim().length < 2) {
       return res.status(400).json({ success: false, message: 'Company name is required.' });
     }
 
-    if (!location || location.trim().length < 2) {
+    if (!location || String(location).trim().length < 2) {
       return res.status(400).json({ success: false, message: 'Location is required.' });
     }
 
-    if (!description || description.trim().length < 20) {
+    if (!description || String(description).trim().length < 20) {
       return res.status(400).json({ success: false, message: 'Job description must be at least 20 characters.' });
     }
 
-    const id = `job-recruiter-${Date.now()}`;
+    const parsedMin = Number(minSalary);
+    const parsedMax = Number(maxSalary);
+    if (Number.isNaN(parsedMin) || Number.isNaN(parsedMax) || parsedMin < 0 || parsedMax < 0) {
+      return res.status(400).json({ success: false, message: 'Salary bounds must be valid non-negative numbers.' });
+    }
+    if (parsedMin > parsedMax) {
+      return res.status(400).json({ success: false, message: 'Minimum salary cannot exceed maximum salary.' });
+    }
+
+    const id = `job-recruiter-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
     const now = new Date().toISOString();
-    const postedBy = req.user ? req.user.id : 'user-recruiter-1';
+    const postedBy = req.user.id;
 
     const insert = db.prepare(`
       INSERT INTO jobs (
@@ -191,21 +218,21 @@ router.post('/', optionalAuth, (req, res) => {
 
     insert.run(
       id,
-      title.trim(),
-      company.trim(),
-      logo,
-      category,
-      location.trim(),
-      type,
-      workplaceType,
-      experienceLevel,
-      Number(minSalary) || 0,
-      Number(maxSalary) || 0,
-      description.trim(),
-      JSON.stringify(Array.isArray(responsibilities) ? responsibilities : []),
-      JSON.stringify(Array.isArray(requirements) ? requirements : []),
-      JSON.stringify(Array.isArray(skills) ? skills : []),
-      JSON.stringify(Array.isArray(perks) ? perks : []),
+      String(title).trim(),
+      String(company).trim(),
+      String(logo || '💼').slice(0, 8),
+      String(category || 'Engineering').trim(),
+      String(location).trim(),
+      String(type || 'Full-time').trim(),
+      String(workplaceType || 'Remote').trim(),
+      String(experienceLevel || 'Mid-Level').trim(),
+      parsedMin,
+      parsedMax,
+      String(description).trim(),
+      JSON.stringify(sanitizeStringArray(responsibilities)),
+      JSON.stringify(sanitizeStringArray(requirements)),
+      JSON.stringify(sanitizeStringArray(skills)),
+      JSON.stringify(sanitizeStringArray(perks)),
       featured ? 1 : 0,
       urgent ? 1 : 0,
       0,
@@ -245,8 +272,8 @@ router.post('/sync', async (req, res) => {
   }
 });
 
-// PUT /api/jobs/:id (Recruiter Edit Vacancy)
-router.put('/:id', optionalAuth, (req, res) => {
+// PUT /api/jobs/:id (Recruiter Only - Edit Vacancy)
+router.put('/:id', verifyToken, requireRole(['recruiter']), (req, res) => {
   try {
     const { id } = req.params;
     const existing = db.prepare('SELECT * FROM jobs WHERE id = ?').get(id);
@@ -266,13 +293,35 @@ router.put('/:id', optionalAuth, (req, res) => {
       minSalary = existing.min_salary,
       maxSalary = existing.max_salary,
       description = existing.description,
-      responsibilities = existing.responsibilities ? JSON.parse(existing.responsibilities) : [],
-      requirements = existing.requirements ? JSON.parse(existing.requirements) : [],
-      skills = existing.skills ? JSON.parse(existing.skills) : [],
-      perks = existing.perks ? JSON.parse(existing.perks) : [],
+      responsibilities = safeJsonParse(existing.responsibilities, []),
+      requirements = safeJsonParse(existing.requirements, []),
+      skills = safeJsonParse(existing.skills, []),
+      perks = safeJsonParse(existing.perks, []),
       featured = existing.featured,
       urgent = existing.urgent
     } = req.body;
+
+    if (!title || String(title).trim().length < 4) {
+      return res.status(400).json({ success: false, message: 'Job title must be at least 4 characters.' });
+    }
+    if (!company || String(company).trim().length < 2) {
+      return res.status(400).json({ success: false, message: 'Company name is required.' });
+    }
+    if (!location || String(location).trim().length < 2) {
+      return res.status(400).json({ success: false, message: 'Location is required.' });
+    }
+    if (!description || String(description).trim().length < 20) {
+      return res.status(400).json({ success: false, message: 'Job description must be at least 20 characters.' });
+    }
+
+    const parsedMin = Number(minSalary);
+    const parsedMax = Number(maxSalary);
+    if (Number.isNaN(parsedMin) || Number.isNaN(parsedMax) || parsedMin < 0 || parsedMax < 0) {
+      return res.status(400).json({ success: false, message: 'Salary bounds must be valid non-negative numbers.' });
+    }
+    if (parsedMin > parsedMax) {
+      return res.status(400).json({ success: false, message: 'Minimum salary cannot exceed maximum salary.' });
+    }
 
     const update = db.prepare(`
       UPDATE jobs SET
@@ -285,21 +334,21 @@ router.put('/:id', optionalAuth, (req, res) => {
     `);
 
     update.run(
-      title,
-      company,
-      logo,
-      category,
-      location,
-      type,
-      workplaceType,
-      experienceLevel,
-      Number(minSalary) || 0,
-      Number(maxSalary) || 0,
-      description,
-      JSON.stringify(Array.isArray(responsibilities) ? responsibilities : []),
-      JSON.stringify(Array.isArray(requirements) ? requirements : []),
-      JSON.stringify(Array.isArray(skills) ? skills : []),
-      JSON.stringify(Array.isArray(perks) ? perks : []),
+      String(title).trim(),
+      String(company).trim(),
+      String(logo || '💼').slice(0, 8),
+      String(category).trim(),
+      String(location).trim(),
+      String(type).trim(),
+      String(workplaceType).trim(),
+      String(experienceLevel).trim(),
+      parsedMin,
+      parsedMax,
+      String(description).trim(),
+      JSON.stringify(sanitizeStringArray(responsibilities)),
+      JSON.stringify(sanitizeStringArray(requirements)),
+      JSON.stringify(sanitizeStringArray(skills)),
+      JSON.stringify(sanitizeStringArray(perks)),
       featured ? 1 : 0,
       urgent ? 1 : 0,
       id
@@ -317,8 +366,8 @@ router.put('/:id', optionalAuth, (req, res) => {
   }
 });
 
-// DELETE /api/jobs/:id (Recruiter Delete Vacancy)
-router.delete('/:id', optionalAuth, (req, res) => {
+// DELETE /api/jobs/:id (Recruiter Only - Delete Vacancy)
+router.delete('/:id', verifyToken, requireRole(['recruiter']), (req, res) => {
   try {
     const { id } = req.params;
     const existing = db.prepare('SELECT id FROM jobs WHERE id = ?').get(id);
@@ -327,6 +376,7 @@ router.delete('/:id', optionalAuth, (req, res) => {
     }
 
     const deleteTx = db.transaction(() => {
+      db.prepare('DELETE FROM applications WHERE job_id = ?').run(id);
       db.prepare('DELETE FROM saved_jobs WHERE job_id = ?').run(id);
       db.prepare('DELETE FROM jobs WHERE id = ?').run(id);
     });

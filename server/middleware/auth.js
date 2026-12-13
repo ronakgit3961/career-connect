@@ -1,6 +1,22 @@
 import jwt from 'jsonwebtoken';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'careerconnect_super_secret_jwt_key_2026_dev';
+function getJwtSecret() {
+  if (process.env.JWT_SECRET) {
+    return process.env.JWT_SECRET;
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('JWT_SECRET environment variable must be set in production.');
+  }
+  return 'careerconnect_dev_only_jwt_secret_key';
+}
+
+export function signAuthToken(user) {
+  return jwt.sign(
+    { id: user.id, email: user.email, role: user.role, name: user.name },
+    getJwtSecret(),
+    { expiresIn: '7d' }
+  );
+}
 
 export function verifyToken(req, res, next) {
   const authHeader = req.headers['authorization'];
@@ -15,10 +31,10 @@ export function verifyToken(req, res, next) {
 
   const token = parts[1];
   try {
-    const decoded = jwt.verify(token, JWT_SECRET);
+    const decoded = jwt.verify(token, getJwtSecret());
     req.user = decoded;
     next();
-  } catch (err) {
+  } catch {
     return res.status(401).json({ success: false, message: 'Invalid or expired session token. Please log in again.' });
   }
 }
@@ -33,11 +49,13 @@ export function optionalAuth(req, res, next) {
   const parts = authHeader.split(' ');
   if (parts.length === 2 && parts[0] === 'Bearer') {
     try {
-      const decoded = jwt.verify(parts[1], JWT_SECRET);
+      const decoded = jwt.verify(parts[1], getJwtSecret());
       req.user = decoded;
     } catch {
       req.user = null;
     }
+  } else {
+    req.user = null;
   }
   next();
 }

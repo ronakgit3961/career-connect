@@ -113,6 +113,16 @@ export function initDatabase() {
     );
   `);
 
+  // 6. Portfolio Skill Endorsements table
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS skill_endorsements (
+      name TEXT PRIMARY KEY,
+      level INTEGER NOT NULL,
+      category TEXT NOT NULL,
+      endorsements INTEGER NOT NULL DEFAULT 0
+    );
+  `);
+
   seedDefaultData();
 }
 
@@ -452,5 +462,48 @@ function seedDefaultData() {
     const insertSaved = db.prepare('INSERT OR IGNORE INTO saved_jobs (user_id, job_id, created_at) VALUES (?, ?, ?)');
     insertSaved.run('user-seeker-1', 'job-1', new Date().toISOString());
     insertSaved.run('user-seeker-1', 'job-3', new Date().toISOString());
+  }
+
+  const inquiryCount = db.prepare('SELECT COUNT(*) as count FROM contact_inquiries').get().count;
+  if (inquiryCount === 0) {
+    console.log('[DB] Seeding initial portfolio inquiry...');
+    db.prepare(`
+      INSERT INTO contact_inquiries (
+        id, recruiter_name, work_email, company_name, role_offered,
+        job_type, estimated_salary, message, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      'inquiry-seed-1',
+      'Sarah Jenkins',
+      'sarah.jenkins@talentpartners.io',
+      'TechWave Talent Partners',
+      'Senior Frontend Architect',
+      'Full-time',
+      '$165,000 - $195,000',
+      'Hi Alex, we loved your Nexus UI and DevCollab projects and would like to schedule an architecture interview.',
+      '2026-10-18T11:30:00.000Z'
+    );
+  }
+
+  const skillCount = db.prepare('SELECT COUNT(*) as count FROM skill_endorsements').get().count;
+  if (skillCount === 0) {
+    console.log('[DB] Seeding candidate portfolio skill endorsements...');
+    const insertSkill = db.prepare(
+      'INSERT INTO skill_endorsements (name, level, category, endorsements) VALUES (?, ?, ?, ?)'
+    );
+    const defaultSkills = [
+      ['React.js', 95, 'Frontend', 48],
+      ['JavaScript / ES6+', 92, 'Core', 42],
+      ['TypeScript', 88, 'Core', 36],
+      ['Redux Toolkit & State Arch', 90, 'Frontend', 39],
+      ['Tailwind CSS & Modern CSS', 94, 'Frontend', 45],
+      ['Node.js & Express', 82, 'Backend', 28],
+      ['REST APIs & GraphQL', 85, 'Backend', 31],
+      ['PostgreSQL & MongoDB', 78, 'Backend', 22],
+      ['Git & CI/CD Pipelines', 86, 'DevOps', 30]
+    ];
+    for (const [name, level, category, endorsements] of defaultSkills) {
+      insertSkill.run(name, level, category, endorsements);
+    }
   }
 }
