@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import confetti from 'canvas-confetti';
@@ -7,6 +7,8 @@ import { mockApi } from '../services/mockApi';
 import { useAuth } from '../context/AuthContext';
 import { useNotifications } from '../context/NotificationContext';
 import useForm from '../hooks/useForm';
+import ErrorBanner from '../components/common/ErrorBanner';
+import { JobDetailSkeleton } from '../components/common/LoadingSkeleton';
 import {
   TextInput,
   SelectInput,
@@ -25,17 +27,12 @@ import {
   Briefcase,
   Building,
   MapPin,
-  DollarSign,
   PlusCircle,
-  Sparkles,
-  CheckCircle2,
   ArrowRight,
   ArrowLeft,
   Save,
   RotateCcw,
   Eye,
-  SlidersHorizontal,
-  Flame,
   Check
 } from 'lucide-react';
 
@@ -79,12 +76,13 @@ export const PostJobPage = () => {
   const dispatch = useDispatch();
   const { user, isRecruiter } = useAuth();
   const { addToast } = useNotifications();
-  const isSubmitting = useSelector((state) => state.jobs.status === 'loading');
+  const isSubmitting = useSelector((state) => state.jobs.submitting);
 
   const [currentStep, setCurrentStep] = useState(1);
   const [hasDraft, setHasDraft] = useState(false);
+  const [editLoading, setEditLoading] = useState(isEditMode);
+  const [editError, setEditError] = useState(null);
 
-  // Check if draft exists (only in create mode)
   useEffect(() => {
     if (isEditMode) return;
     try {
@@ -107,7 +105,7 @@ export const PostJobPage = () => {
   } = useForm({
     initialValues: {
       title: '',
-      company: user.company || (isRecruiter ? 'Acme Tech' : 'TechNova Corp'),
+      company: user?.company || (isRecruiter ? 'TechWave Talent Partners' : 'TechNova Corp'),
       logo: '🚀',
       category: 'Engineering',
       location: 'San Francisco, CA',
@@ -159,57 +157,55 @@ export const PostJobPage = () => {
     }
   });
 
-  // Load existing vacancy data when in edit mode (/edit-job/:id)
-  useEffect(() => {
+  const loadExistingJob = useCallback(async () => {
     if (!id) return;
-    let mounted = true;
-    mockApi.fetchJobById(id)
-      .then((existing) => {
-        if (mounted && existing) {
-          resetForm({
-            title: existing.title || '',
-            company: existing.company || '',
-            logo: existing.logo || '🚀',
-            category: existing.category || 'Engineering',
-            location: existing.location || 'San Francisco, CA',
-            workplaceType: existing.workplaceType || 'Remote',
-            type: existing.type || 'Full-time',
-            experienceLevel: existing.experienceLevel || 'Senior',
-            minSalary: existing.minSalary || 120000,
-            maxSalary: existing.maxSalary || 175000,
-            description: existing.description || '',
-            responsibilities: Array.isArray(existing.responsibilities)
-              ? existing.responsibilities.join('\n')
-              : (existing.responsibilities || ''),
-            requirements: Array.isArray(existing.requirements)
-              ? existing.requirements.join('\n')
-              : (existing.requirements || ''),
-            skills: Array.isArray(existing.skills) ? existing.skills : [],
-            perks: Array.isArray(existing.perks) ? existing.perks : [],
-            featured: Boolean(existing.featured),
-            urgent: Boolean(existing.urgent)
-          });
-        }
-      })
-      .catch((err) => {
-        if (mounted) {
-          addToast({
-            type: 'error',
-            title: 'Load Failed',
-            message: `Could not load job #${id} for editing.`
-          });
-        }
-      });
-
-    return () => { mounted = false; };
+    setEditLoading(true);
+    setEditError(null);
+    try {
+      const existing = await mockApi.fetchJobById(id);
+      if (existing) {
+        resetForm({
+          title: existing.title || '',
+          company: existing.company || '',
+          logo: existing.logo || '🚀',
+          category: existing.category || 'Engineering',
+          location: existing.location || 'San Francisco, CA',
+          workplaceType: existing.workplaceType || 'Remote',
+          type: existing.type || 'Full-time',
+          experienceLevel: existing.experienceLevel || 'Senior',
+          minSalary: existing.minSalary || 120000,
+          maxSalary: existing.maxSalary || 175000,
+          description: existing.description || '',
+          responsibilities: Array.isArray(existing.responsibilities)
+            ? existing.responsibilities.join('\n')
+            : (existing.responsibilities || ''),
+          requirements: Array.isArray(existing.requirements)
+            ? existing.requirements.join('\n')
+            : (existing.requirements || ''),
+          skills: Array.isArray(existing.skills) ? existing.skills : [],
+          perks: Array.isArray(existing.perks) ? existing.perks : [],
+          featured: Boolean(existing.featured),
+          urgent: Boolean(existing.urgent)
+        });
+      }
+    } catch (err) {
+      setEditError(err.message || `Could not load job #${id} for editing.`);
+    } finally {
+      setEditLoading(false);
+    }
   }, [id]);
 
-  // Step-Specific Validation Gate
+  useEffect(() => {
+    if (id) {
+      loadExistingJob();
+    }
+  }, [id, loadExistingJob]);
+
   const validateStep = (stepNumber) => {
     if (stepNumber === 1) {
-      const titleErr = !values.title || values.title.length < 5;
-      const compErr = !values.company;
-      const locErr = !values.location;
+      const titleErr = !values.title || values.title.trim().length < 5;
+      const compErr = !values.company || !values.company.trim();
+      const locErr = !values.location || !values.location.trim();
       if (titleErr || compErr || locErr) {
         validateAll();
         addToast({
@@ -224,6 +220,7 @@ export const PostJobPage = () => {
 
     if (stepNumber === 2) {
       if (Number(values.minSalary) > Number(values.maxSalary)) {
+        validateAll();
         addToast({
           type: 'warning',
           title: 'Invalid Salary Bounds',
@@ -235,7 +232,7 @@ export const PostJobPage = () => {
     }
 
     if (stepNumber === 3) {
-      if (!values.description || values.description.length < 30) {
+      if (!values.description || values.description.trim().length < 30) {
         validateAll();
         addToast({
           type: 'warning',
@@ -261,16 +258,15 @@ export const PostJobPage = () => {
   const handleNextStep = () => {
     if (validateStep(currentStep)) {
       setCurrentStep((prev) => Math.min(prev + 1, STEPS.length));
-      window.scrollTo({ top: 150, behavior: 'smooth' });
+      window.scrollTo?.({ top: 150, behavior: 'smooth' });
     }
   };
 
   const handlePrevStep = () => {
     setCurrentStep((prev) => Math.max(prev - 1, 1));
-    window.scrollTo({ top: 150, behavior: 'smooth' });
+    window.scrollTo?.({ top: 150, behavior: 'smooth' });
   };
 
-  // Draft persistence in localStorage
   const handleSaveDraft = () => {
     try {
       localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(values));
@@ -346,7 +342,6 @@ export const PostJobPage = () => {
         const newJob = await dispatch(createJob(payload)).unwrap();
         targetJobId = newJob.id;
 
-        // Clear draft
         localStorage.removeItem(DRAFT_STORAGE_KEY);
         setHasDraft(false);
 
@@ -373,9 +368,28 @@ export const PostJobPage = () => {
     }
   };
 
+  if (editLoading) {
+    return (
+      <div className="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8 py-10">
+        <JobDetailSkeleton />
+      </div>
+    );
+  }
+
+  if (editError) {
+    return (
+      <div className="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8 py-10">
+        <ErrorBanner
+          title="Could Not Load Vacancy for Editing"
+          message={editError}
+          onRetry={loadExistingJob}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8 py-8 animate-fade-in space-y-8">
-      {/* Vacancy Publisher Header */}
       <div className="rounded-2xl border border-indigo-200/80 bg-indigo-50/70 p-4 dark:border-indigo-900/40 dark:bg-indigo-950/20">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -383,9 +397,9 @@ export const PostJobPage = () => {
               <PlusCircle size={20} />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-indigo-950 dark:text-indigo-200">
+              <h1 className="text-sm font-bold text-indigo-950 dark:text-indigo-200">
                 {isEditMode ? 'Edit Job Vacancy' : 'Create & Publish Job Vacancy'}
-              </h3>
+              </h1>
               <p className="text-xs text-indigo-800/80 dark:text-indigo-300">
                 {isEditMode
                   ? 'Update compensation, requirements, and role expectations stored in the live database.'
@@ -394,50 +408,50 @@ export const PostJobPage = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
-            <button
-              type="button"
-              onClick={handleSaveDraft}
-              className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 dark:border-indigo-800 dark:bg-slate-900 dark:text-indigo-300 transition"
-              title="Save current progress to localStorage"
-            >
-              <Save size={13} />
-              <span>Save Draft</span>
-            </button>
-            {hasDraft && (
+          {!isEditMode && (
+            <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
               <button
                 type="button"
-                onClick={handleRestoreDraft}
-                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 transition"
-                title="Restore previous draft"
+                onClick={handleSaveDraft}
+                className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 dark:border-indigo-800 dark:bg-slate-900 dark:text-indigo-300 transition"
               >
-                <RotateCcw size={13} />
-                <span>Restore Draft</span>
+                <Save size={13} />
+                <span>Save Draft</span>
               </button>
-            )}
-          </div>
+              {hasDraft && (
+                <button
+                  type="button"
+                  onClick={handleRestoreDraft}
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 transition"
+                >
+                  <RotateCcw size={13} />
+                  <span>Restore Draft</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
       {/* Multi-Step Stepper Progress Bar */}
-      <div className="rounded-3xl border border-slate-200/80 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+      <div className="rounded-3xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
           {STEPS.map((step) => {
             const isCompleted = step.id < currentStep;
             const isCurrent = step.id === currentStep;
 
             return (
-              <div
+              <button
+                type="button"
                 key={step.id}
                 onClick={() => {
-                  // Allow jumping back to earlier steps or to next step if validated
                   if (step.id < currentStep) {
                     setCurrentStep(step.id);
                   } else if (step.id === currentStep + 1 && validateStep(currentStep)) {
                     setCurrentStep(step.id);
                   }
                 }}
-                className={`flex items-center gap-3 p-3 rounded-2xl border transition-all cursor-pointer ${
+                className={`flex items-center gap-3 p-3 rounded-2xl border text-left transition-all cursor-pointer ${
                   isCurrent
                     ? 'border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/40 dark:border-indigo-500 shadow-sm'
                     : isCompleted
@@ -464,12 +478,11 @@ export const PostJobPage = () => {
                     {step.desc}
                   </p>
                 </div>
-              </div>
+              </button>
             );
           })}
         </div>
 
-        {/* Linear progress indicator */}
         <div className="mt-5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
           <div
             className="h-full bg-indigo-600 transition-all duration-300"
@@ -481,7 +494,6 @@ export const PostJobPage = () => {
       {/* Main Form Container */}
       <div className="rounded-3xl border border-slate-200/80 bg-white p-6 sm:p-10 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <form onSubmit={handleFinalSubmit} noValidate>
-          {/* STEP 1: Role Overview & Company */}
           {currentStep === 1 && (
             <div className="space-y-6 animate-fade-in">
               <div className="border-b border-slate-100 pb-4 dark:border-slate-800">
@@ -549,7 +561,6 @@ export const PostJobPage = () => {
             </div>
           )}
 
-          {/* STEP 2: Workplace & Compensation Parameters */}
           {currentStep === 2 && (
             <div className="space-y-6 animate-fade-in">
               <div className="border-b border-slate-100 pb-4 dark:border-slate-800">
@@ -602,6 +613,8 @@ export const PostJobPage = () => {
                   max={250000}
                   step={5000}
                   onChange={(e) => setFieldValue('minSalary', Number(e.target.value))}
+                  error={Number(values.minSalary) > Number(values.maxSalary) ? 'Min salary cannot exceed max salary' : errors.minSalary}
+                  touched={Boolean(touched.minSalary || Number(values.minSalary) > Number(values.maxSalary))}
                   formatter={(v) => `$${Number(v).toLocaleString()}/yr`}
                   hint="Base compensation guarantee"
                 />
@@ -621,7 +634,6 @@ export const PostJobPage = () => {
             </div>
           )}
 
-          {/* STEP 3: Description, Skills & Benefits */}
           {currentStep === 3 && (
             <div className="space-y-6 animate-fade-in">
               <div className="border-b border-slate-100 pb-4 dark:border-slate-800">
@@ -699,7 +711,6 @@ export const PostJobPage = () => {
             </div>
           )}
 
-          {/* STEP 4: Review, Live Card Preview & Publishing */}
           {currentStep === 4 && (
             <div className="space-y-6 animate-fade-in">
               <div className="border-b border-slate-100 pb-4 dark:border-slate-800">
@@ -714,7 +725,6 @@ export const PostJobPage = () => {
                 </p>
               </div>
 
-              {/* Promotion Badges */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800">
                 <ToggleSwitch
                   name="featured"
@@ -733,7 +743,6 @@ export const PostJobPage = () => {
                 />
               </div>
 
-              {/* Live Preview Card */}
               <div className="space-y-2">
                 <div className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-300">
                   <Eye size={15} className="text-indigo-600" />
@@ -741,7 +750,7 @@ export const PostJobPage = () => {
                 </div>
 
                 <div className="rounded-3xl border border-indigo-200 bg-white p-6 shadow-md dark:border-indigo-900/50 dark:bg-slate-900">
-                  <div className="flex items-start justify-between">
+                  <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-3.5">
                       <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-2xl shadow-inner dark:bg-slate-800">
                         {values.logo || '🚀'}
@@ -830,7 +839,15 @@ export const PostJobPage = () => {
                   className="inline-flex items-center gap-2 rounded-2xl bg-emerald-600 px-7 py-3 text-sm font-bold text-white shadow-lg shadow-emerald-600/30 hover:bg-emerald-700 transition disabled:opacity-50 active:scale-95"
                 >
                   <PlusCircle size={16} />
-                  <span>{isSubmitting ? 'Publishing Vacancy...' : 'Publish Job Vacancy'}</span>
+                  <span>
+                    {isSubmitting
+                      ? isEditMode
+                        ? 'Saving Changes...'
+                        : 'Publishing Vacancy...'
+                      : isEditMode
+                      ? 'Save Vacancy Changes'
+                      : 'Publish Job Vacancy'}
+                  </span>
                 </button>
               )}
             </div>

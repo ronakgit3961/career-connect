@@ -10,6 +10,7 @@ import {
   setJobTypeFilter,
   setMinSalaryFilter,
   setSortBy,
+  resetFilters,
   selectFilteredJobs
 } from '../store/slices/jobsSlice';
 import JobCard from '../components/jobs/JobCard';
@@ -23,11 +24,10 @@ import {
   LayoutGrid,
   List,
   SearchX,
-  Sparkles,
   Compass,
   Globe,
-  Database,
-  RefreshCw
+  RefreshCw,
+  RotateCcw
 } from 'lucide-react';
 
 export const JobsPage = () => {
@@ -37,7 +37,7 @@ export const JobsPage = () => {
   const { items, status, error, filters, sortBy } = useSelector((state) => state.jobs);
   const filteredJobs = useSelector(selectFilteredJobs);
 
-  const [viewMode, setViewMode] = useState('grid'); // 'grid' | 'list'
+  const [viewMode, setViewMode] = useState('grid');
   const [activeModalJob, setActiveModalJob] = useState(null);
   const [syncing, setSyncing] = useState(false);
   const isInitialMount = useRef(true);
@@ -66,7 +66,6 @@ export const JobsPage = () => {
     }
   };
 
-  // 1. Initial Mount: Hydrate Redux filter state from URL Search Params (Deep Linking)
   useEffect(() => {
     const urlSearch = searchParams.get('search');
     const urlCategory = searchParams.get('category');
@@ -89,9 +88,7 @@ export const JobsPage = () => {
     }
   }, []);
 
-  // 2. Two-Way Sync: Update URL Search Parameters whenever Redux filter state changes
   useEffect(() => {
-    // Skip on first initial render to avoid overriding URL params before hydration
     if (isInitialMount.current) {
       isInitialMount.current = false;
       return;
@@ -122,26 +119,31 @@ export const JobsPage = () => {
           <div className="flex flex-wrap items-center gap-2 mb-2">
             <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-3 py-0.5 text-xs font-semibold text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
               <Compass size={13} />
-              <span>Two-Way URL Query Param Synchronized</span>
+              <span>URL-Synced Search & Filters</span>
             </div>
 
             <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-0.5 text-xs font-semibold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200/50 dark:border-emerald-800/50">
               <Globe size={13} />
-              <span>Live API & DB Connected ({externalCount} Live External • {localCount} Direct)</span>
+              <span>
+                {status === 'failed'
+                  ? 'Backend Unreachable'
+                  : `Live API & DB (${externalCount} External • ${localCount} Direct)`}
+              </span>
             </div>
           </div>
 
-          <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
             Explore Open Roles
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-            Real jobs from live APIs (Arbeitnow & Remotive) alongside local recruiter postings, stored in SQLite database
+            Live vacancies from external partner APIs alongside local recruiter postings persisted in SQLite
           </p>
         </div>
 
         {/* Sync & View Mode Toggle */}
         <div className="flex items-center gap-2 self-start sm:self-auto">
           <button
+            type="button"
             onClick={handleSync}
             disabled={syncing}
             className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 transition disabled:opacity-50"
@@ -153,24 +155,28 @@ export const JobsPage = () => {
 
           <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900">
             <button
+              type="button"
               onClick={() => setViewMode('grid')}
+              aria-label="Grid view"
+              aria-pressed={viewMode === 'grid'}
               className={`rounded-lg p-1.5 text-xs font-semibold transition ${
                 viewMode === 'grid'
                   ? 'bg-indigo-600 text-white shadow-sm'
                   : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-200'
               }`}
-              title="Grid view"
             >
               <LayoutGrid size={16} />
             </button>
             <button
+              type="button"
               onClick={() => setViewMode('list')}
+              aria-label="List view"
+              aria-pressed={viewMode === 'list'}
               className={`rounded-lg p-1.5 text-xs font-semibold transition ${
                 viewMode === 'list'
                   ? 'bg-indigo-600 text-white shadow-sm'
                   : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-200'
               }`}
-              title="List view"
             >
               <List size={16} />
             </button>
@@ -181,7 +187,7 @@ export const JobsPage = () => {
       {/* Filter Module */}
       <JobFilters totalCount={items.length} filteredCount={filteredJobs.length} />
 
-      {/* Asynchronous States: Loading, Error, Content */}
+      {/* Asynchronous States: Loading, Error, Empty, Content */}
       {status === 'loading' && (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {Array.from({ length: 6 }).map((_, i) => (
@@ -192,23 +198,33 @@ export const JobsPage = () => {
 
       {status === 'failed' && (
         <ErrorBanner
-          title="Asynchronous Fetch Error"
-          message={error || 'Failed to retrieve jobs from the mock API server.'}
+          title="Unable to Fetch Job Listings"
+          message={error || 'Failed to retrieve jobs from the CareerConnect backend server.'}
           onRetry={handleRetry}
         />
       )}
 
       {status === 'succeeded' && filteredJobs.length === 0 && (
-        <div className="rounded-3xl border border-dashed border-slate-300 p-12 text-center dark:border-slate-800">
+        <div className="rounded-3xl border border-dashed border-slate-300 p-12 text-center dark:border-slate-800 space-y-4">
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-slate-400 dark:bg-slate-800">
             <SearchX size={26} />
           </div>
-          <h3 className="mt-4 text-base font-bold text-slate-900 dark:text-white">
-            No matching vacancies found
-          </h3>
-          <p className="mt-1 text-xs text-slate-500 max-w-sm mx-auto">
-            Try adjusting your search criteria, clearing the minimum salary floor, or switching category pills.
-          </p>
+          <div>
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+              No matching vacancies found
+            </h3>
+            <p className="mt-1 text-xs text-slate-500 max-w-sm mx-auto">
+              Try adjusting your search criteria, clearing the minimum salary floor, or resetting all filters.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => dispatch(resetFilters())}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 transition"
+          >
+            <RotateCcw size={13} />
+            <span>Reset All Filters</span>
+          </button>
         </div>
       )}
 

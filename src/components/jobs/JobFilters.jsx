@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import {
   setSearchFilter,
@@ -16,14 +16,39 @@ import {
   EXPERIENCE_LEVELS,
   JOB_TYPES
 } from '../../services/mockData';
-import { Search, RotateCcw, Filter, SlidersHorizontal, DollarSign } from 'lucide-react';
+import useDebounce from '../../hooks/useDebounce';
+import { Search, RotateCcw } from 'lucide-react';
 import { TextInput, SelectInput, RangeSlider } from '../common/form';
 
 export const JobFilters = ({ totalCount, filteredCount }) => {
   const dispatch = useDispatch();
   const { filters, sortBy } = useSelector((state) => state.jobs);
 
+  const [searchInput, setSearchInput] = useState(filters.search);
+  const debouncedSearch = useDebounce(searchInput, 200);
+
+  // Sync external filter resets/URL hydration into local search input
+  useEffect(() => {
+    setSearchInput(filters.search);
+  }, [filters.search]);
+
+  // Dispatch search updates only when the debounced value itself changes
+  useEffect(() => {
+    dispatch(setSearchFilter(debouncedSearch));
+  }, [debouncedSearch, dispatch]);
+
+  const handleClearSearch = () => {
+    setSearchInput('');
+    dispatch(setSearchFilter(''));
+  };
+
+  const handleResetAll = () => {
+    setSearchInput('');
+    dispatch(resetFilters());
+  };
+
   const hasActiveFilters =
+    searchInput ||
     filters.search ||
     filters.category !== 'All' ||
     filters.workplaceType !== 'All' ||
@@ -33,18 +58,18 @@ export const JobFilters = ({ totalCount, filteredCount }) => {
     sortBy !== 'newest';
 
   return (
-    <div className="rounded-3xl border border-slate-200/80 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900 transition-colors">
+    <div className="rounded-3xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900 transition-colors">
       {/* Top Search & Reset Bar */}
       <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4 pb-5 border-b border-slate-100 dark:border-slate-800">
         <div className="flex-1">
           <TextInput
             name="job-search"
-            value={filters.search}
-            onChange={(e) => dispatch(setSearchFilter(e.target.value))}
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
             placeholder="Search by job title, company, or tech stack (e.g. React, Python)..."
             icon={Search}
             clearable
-            onClear={() => dispatch(setSearchFilter(''))}
+            onClear={handleClearSearch}
           />
         </div>
 
@@ -55,7 +80,8 @@ export const JobFilters = ({ totalCount, filteredCount }) => {
 
           {hasActiveFilters && (
             <button
-              onClick={() => dispatch(resetFilters())}
+              type="button"
+              onClick={handleResetAll}
               className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-600 transition hover:bg-rose-100 dark:border-rose-900/40 dark:bg-rose-950/30 dark:text-rose-400"
             >
               <RotateCcw size={13} />
@@ -71,6 +97,7 @@ export const JobFilters = ({ totalCount, filteredCount }) => {
           const isActive = filters.category === cat;
           return (
             <button
+              type="button"
               key={cat}
               onClick={() => dispatch(setCategoryFilter(cat))}
               className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition shrink-0 ${
@@ -87,7 +114,6 @@ export const JobFilters = ({ totalCount, filteredCount }) => {
 
       {/* Advanced Filter Grid */}
       <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Workplace Type */}
         <SelectInput
           label="Workplace Mode"
           name="workplace"
@@ -97,7 +123,6 @@ export const JobFilters = ({ totalCount, filteredCount }) => {
           placeholder=""
         />
 
-        {/* Experience Level */}
         <SelectInput
           label="Experience Level"
           name="experience"
@@ -107,7 +132,6 @@ export const JobFilters = ({ totalCount, filteredCount }) => {
           placeholder=""
         />
 
-        {/* Job Type */}
         <SelectInput
           label="Job Type"
           name="jobType"
@@ -117,7 +141,6 @@ export const JobFilters = ({ totalCount, filteredCount }) => {
           placeholder=""
         />
 
-        {/* Sort By */}
         <SelectInput
           label="Sort By"
           name="sortBy"

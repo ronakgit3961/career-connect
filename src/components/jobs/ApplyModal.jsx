@@ -7,11 +7,11 @@ import { submitApplication } from '../../store/slices/applicationsSlice';
 import useForm from '../../hooks/useForm';
 import Modal from '../common/Modal';
 import { TextInput, TextareaInput, FileUpload, Checkbox } from '../common/form';
-import { Send, User, Mail, Phone, Globe, CheckCircle2, Building, DollarSign } from 'lucide-react';
+import { Send, User, Mail, Phone, Globe } from 'lucide-react';
 
 export const ApplyModal = ({ isOpen, onClose, job }) => {
   const dispatch = useDispatch();
-  const { user } = useAuth();
+  const { user, isAuthenticated, openLoginModal } = useAuth();
   const { addToast } = useToast();
   const isSubmitting = useSelector((state) => state.applications.submitting);
 
@@ -22,15 +22,14 @@ export const ApplyModal = ({ isOpen, onClose, job }) => {
     handleChange,
     setFieldValue,
     handleBlur,
-    handleSubmit,
-    resetForm
+    handleSubmit
   } = useForm({
     initialValues: {
-      fullName: user.name || '',
-      email: user.email || '',
+      fullName: user?.name || '',
+      email: user?.email || '',
       phone: '+1 (555) 019-2834',
       portfolioUrl: 'https://alexrivera.dev',
-      resume: user.resumeName || 'Alex_Rivera_Resume_2026.pdf',
+      resume: user?.resumeName || user?.resume_name || 'Alex_Rivera_Resume_2026.pdf',
       coverNote: `I am thrilled to apply for the ${job?.title || 'position'} at ${job?.company || 'your company'}. My experience in modern web architecture aligns directly with your technical requirements.`,
       agreeToTerms: true
     },
@@ -67,6 +66,12 @@ export const ApplyModal = ({ isOpen, onClose, job }) => {
       }
     },
     onSubmit: async (formValues) => {
+      if (!isAuthenticated) {
+        onClose();
+        openLoginModal();
+        return;
+      }
+
       try {
         const payload = {
           jobId: job.id,
@@ -82,7 +87,6 @@ export const ApplyModal = ({ isOpen, onClose, job }) => {
 
         await dispatch(submitApplication(payload)).unwrap();
 
-        // Trigger celebratory confetti
         confetti({
           particleCount: 80,
           spread: 70,
@@ -92,7 +96,7 @@ export const ApplyModal = ({ isOpen, onClose, job }) => {
         addToast({
           type: 'success',
           title: 'Application Dispatched!',
-          message: `Your application for ${job.title} at ${job.company} has been received.`
+          message: `Your application for ${job.title} at ${job.company} has been saved.`
         });
 
         onClose();
@@ -116,9 +120,8 @@ export const ApplyModal = ({ isOpen, onClose, job }) => {
       subtitle={`Position: ${job.title} • ${job.location} (${job.workplaceType})`}
       maxWidth="max-w-2xl"
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
-        {/* Job summary header pill */}
-        <div className="flex items-center justify-between rounded-2xl bg-indigo-50/70 p-3.5 text-xs text-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-200 border border-indigo-100 dark:border-indigo-900/50">
+      <form onSubmit={handleSubmit} noValidate className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-2xl bg-indigo-50/70 p-3.5 text-xs text-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-200 border border-indigo-100 dark:border-indigo-900/50">
           <div className="flex items-center gap-2">
             <span className="text-xl">{job.logo || '💼'}</span>
             <div>
@@ -126,12 +129,11 @@ export const ApplyModal = ({ isOpen, onClose, job }) => {
               <p className="text-[11px] opacity-80">{job.company} • {job.type}</p>
             </div>
           </div>
-          <span className="font-bold bg-white/80 dark:bg-slate-900/80 px-2.5 py-1 rounded-lg">
+          <span className="font-bold bg-white/80 dark:bg-slate-900/80 px-2.5 py-1 rounded-lg self-start sm:self-auto">
             ${(job.minSalary / 1000).toFixed(0)}k - ${(job.maxSalary / 1000).toFixed(0)}k
           </span>
         </div>
 
-        {/* 2-column personal inputs */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <TextInput
             label="Full Name"
@@ -186,7 +188,6 @@ export const ApplyModal = ({ isOpen, onClose, job }) => {
           />
         </div>
 
-        {/* Resume upload */}
         <FileUpload
           label="ATS Resume (PDF / DOCX)"
           name="resume"
@@ -197,7 +198,6 @@ export const ApplyModal = ({ isOpen, onClose, job }) => {
           required
         />
 
-        {/* Personalized Cover Note */}
         <TextareaInput
           label="Why are you a great match for this role?"
           name="coverNote"
@@ -212,7 +212,6 @@ export const ApplyModal = ({ isOpen, onClose, job }) => {
           placeholder="Highlight relevant achievements, projects, or passions..."
         />
 
-        {/* Terms agreement checkbox */}
         <div className="pt-1">
           <Checkbox
             name="agreeToTerms"
@@ -221,11 +220,10 @@ export const ApplyModal = ({ isOpen, onClose, job }) => {
             label="I confirm the above information is accurate and authorize CareerConnect to share my profile with the hiring team."
           />
           {touched.agreeToTerms && errors.agreeToTerms && (
-            <p className="mt-1 text-xs text-rose-500 font-medium">{errors.agreeToTerms}</p>
+            <p role="alert" className="mt-1 text-xs text-rose-500 font-medium">{errors.agreeToTerms}</p>
           )}
         </div>
 
-        {/* Modal actions */}
         <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100 dark:border-slate-800">
           <button
             type="button"
