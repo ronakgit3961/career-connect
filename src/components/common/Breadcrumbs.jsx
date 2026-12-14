@@ -13,14 +13,14 @@ const ROUTE_LABELS = {
   contact: 'Hire & Inquire',
   cart: 'Application Basket',
   dashboard: 'Analytics Dashboard',
-  'post-job': 'Post a Vacancy'
+  'post-job': 'Post a Vacancy',
+  'edit-job': 'Edit Vacancy'
 };
 
 export const Breadcrumbs = () => {
   const location = useLocation();
   const jobs = useSelector((state) => state.jobs.items);
 
-  // Do not render breadcrumbs on landing/home page
   if (location.pathname === '/') {
     return null;
   }
@@ -30,10 +30,9 @@ export const Breadcrumbs = () => {
   return (
     <nav
       aria-label="Breadcrumb"
-      className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 pt-4 pb-2"
+      className="mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8 pt-4 pb-2"
     >
       <ol className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-        {/* Home Root Item */}
         <li className="flex items-center gap-1.5">
           <Link
             to="/"
@@ -48,9 +47,8 @@ export const Breadcrumbs = () => {
           const routeTo = `/${pathnames.slice(0, index + 1).join('/')}`;
           const isLast = index === pathnames.length - 1;
 
-          // Check if this segment is a job ID under /jobs/:id
           let label = ROUTE_LABELS[segment] || segment;
-          if (index > 0 && pathnames[index - 1] === 'jobs') {
+          if (index > 0 && (pathnames[index - 1] === 'jobs' || pathnames[index - 1] === 'edit-job')) {
             const matchedJob = jobs.find((j) => j.id === segment);
             if (matchedJob) {
               label = matchedJob.title;
@@ -65,7 +63,7 @@ export const Breadcrumbs = () => {
               {isLast ? (
                 <span
                   aria-current="page"
-                  className="font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[220px] sm:max-w-xs"
+                  className="font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[200px] sm:max-w-xs"
                 >
                   {label}
                 </span>

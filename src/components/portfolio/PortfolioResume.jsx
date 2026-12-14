@@ -8,16 +8,37 @@ export const PortfolioResume = () => {
   const { addToast } = useToast();
 
   const handleDownload = () => {
+    const resumeLines = [
+      `${profile.name.toUpperCase()}`,
+      `${profile.title}`,
+      `${profile.location} | ${profile.email} | ${profile.phone} | ${profile.portfolioUrl}`,
+      '',
+      'EXECUTIVE SUMMARY',
+      profile.bio,
+      '',
+      'CORE TECHNICAL COMPETENCIES',
+      profile.skills.map((s) => `${s.name} (${s.level}%)`).join(' • '),
+      '',
+      'PROFESSIONAL EXPERIENCE',
+      ...profile.experience.flatMap((exp) => [
+        `${exp.role} — ${exp.company} (${exp.period}) | ${exp.location}`,
+        ...exp.highlights.map((h) => `  - ${h}`),
+        ''
+      ]),
+      'EDUCATION',
+      ...profile.education.map((edu) => `${edu.degree} — ${edu.institution} (${edu.period}, GPA: ${edu.gpa})`)
+    ].join('\n');
+
     addToast({
       type: 'success',
       title: 'Downloading ATS Resume',
-      message: 'Generating sanitized ATS-friendly PDF resume for Alex Rivera...'
+      message: 'Downloaded formatted ATS-ready resume for Alex Rivera.'
     });
-    // Trigger download of synthetic resume file
+
     const element = document.createElement('a');
-    const file = new Blob([JSON.stringify(profile, null, 2)], { type: 'application/json' });
+    const file = new Blob([resumeLines], { type: 'text/plain;charset=utf-8' });
     element.href = URL.createObjectURL(file);
-    element.download = 'Alex_Rivera_Software_Engineer_Resume.json';
+    element.download = 'Alex_Rivera_ATS_Resume.txt';
     document.body.appendChild(element);
     element.click();
     document.body.removeChild(element);
@@ -30,7 +51,7 @@ export const PortfolioResume = () => {
   return (
     <div className="space-y-6 animate-fade-in max-w-4xl mx-auto">
       {/* Top action bar */}
-      <div className="flex items-center justify-between rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
           <FileText size={16} className="text-indigo-600" />
           <span>ATS Optimized Resume Standard (2026 Format)</span>

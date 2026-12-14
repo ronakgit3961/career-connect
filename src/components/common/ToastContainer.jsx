@@ -15,10 +15,14 @@ export const ToastContainer = () => {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="fixed bottom-5 right-5 z-50 flex flex-col gap-2.5 max-w-sm w-full pointer-events-none">
+    <div
+      aria-live="polite"
+      className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-5 sm:bottom-5 z-50 flex flex-col gap-2.5 sm:max-w-sm sm:w-full pointer-events-none"
+    >
       {toasts.map((toast) => (
         <div
           key={toast.id}
+          role="status"
           className="pointer-events-auto flex items-start gap-3 rounded-2xl border border-slate-200/80 bg-white/95 p-4 shadow-xl backdrop-blur-md transition-all animate-slide-up dark:border-slate-800/80 dark:bg-slate-900/95"
         >
           {icons[toast.type] || icons.info}
@@ -33,8 +37,10 @@ export const ToastContainer = () => {
             </p>
           </div>
           <button
+            type="button"
             onClick={() => removeToast(toast.id)}
-            className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5 rounded-lg"
+            aria-label="Dismiss notification"
+            className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
           >
             <X size={15} />
           </button>

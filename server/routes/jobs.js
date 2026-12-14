@@ -1,7 +1,11 @@
 import express from 'express';
 import { db } from '../db.js';
 import { verifyToken, requireRole } from '../middleware/auth.js';
+<<<<<<< Updated upstream
 import { syncExternalJobs, stripHtml } from '../externalJobs.js';
+=======
+import { syncExternalJobs } from '../externalJobs.js';
+>>>>>>> Stashed changes
 
 const router = express.Router();
 

@@ -1,8 +1,17 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import Modal from '../common/Modal';
-import { Mail, Lock, User, Building2, UserCheck, ArrowRight, Loader2, KeyRound } from 'lucide-react';
+import { Mail, Lock, User, Building2, UserCheck, ArrowRight, Loader2, KeyRound, Briefcase } from 'lucide-react';
+
+const INITIAL_FORM = {
+  name: '',
+  email: '',
+  password: '',
+  role: 'seeker',
+  title: '',
+  company: ''
+};
 
 export const AuthModal = () => {
   const {
@@ -16,15 +25,14 @@ export const AuthModal = () => {
   } = useAuth();
   const { addToast } = useToast();
 
-  const [formData, setFormData] = useState({
-    name: '',
-    email: '',
-    password: '',
-    role: 'seeker',
-    title: '',
-    company: ''
-  });
+  const [formData, setFormData] = useState(INITIAL_FORM);
   const [errorMessage, setErrorMessage] = useState('');
+
+  useEffect(() => {
+    if (authModalOpen) {
+      setErrorMessage('');
+    }
+  }, [authModalOpen, authModalMode]);
 
   const isLogin = authModalMode === 'login';
 
@@ -40,22 +48,23 @@ export const AuthModal = () => {
 
     try {
       if (isLogin) {
-        if (!formData.email || !formData.password) {
+        if (!formData.email.trim() || !formData.password) {
           setErrorMessage('Please provide both email and password.');
           return;
         }
-        await login(formData.email, formData.password);
+        const loggedUser = await login(formData.email.trim(), formData.password);
+        setFormData(INITIAL_FORM);
         addToast({
           type: 'success',
           title: 'Welcome Back!',
-          message: 'Authenticated successfully with CareerConnect JWT session.'
+          message: `Signed in as ${loggedUser.name} (${loggedUser.role}).`
         });
       } else {
         if (!formData.name || formData.name.trim().length < 2) {
           setErrorMessage('Please enter your full name (at least 2 characters).');
           return;
         }
-        if (!formData.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email)) {
+        if (!formData.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email.trim())) {
           setErrorMessage('Please enter a valid email address.');
           return;
         }
@@ -63,11 +72,16 @@ export const AuthModal = () => {
           setErrorMessage('Password must be at least 6 characters long.');
           return;
         }
-        await register(formData);
+        const newUser = await register({
+          ...formData,
+          name: formData.name.trim(),
+          email: formData.email.trim()
+        });
+        setFormData(INITIAL_FORM);
         addToast({
           type: 'success',
           title: 'Account Created!',
-          message: `Your account was successfully registered and stored in the database.`
+          message: `Welcome, ${newUser.name}! Your ${newUser.role} account is ready.`
         });
       }
     } catch (err) {
@@ -101,9 +115,11 @@ export const AuthModal = () => {
     >
       <div className="space-y-5">
         {/* Tab Switcher */}
-        <div className="flex rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
+        <div className="flex rounded-xl bg-slate-100 p-1 dark:bg-slate-800" role="tablist">
           <button
             type="button"
+            role="tab"
+            aria-selected={isLogin}
             onClick={() => {
               setAuthModalMode('login');
               setErrorMessage('');
@@ -118,6 +134,8 @@ export const AuthModal = () => {
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={!isLogin}
             onClick={() => {
               setAuthModalMode('register');
               setErrorMessage('');
@@ -137,7 +155,7 @@ export const AuthModal = () => {
           <div className="rounded-xl border border-indigo-100 bg-indigo-50/60 p-3 dark:border-indigo-900/40 dark:bg-indigo-950/20">
             <p className="text-[11px] font-semibold text-indigo-900 dark:text-indigo-300 mb-2 flex items-center gap-1.5">
               <KeyRound size={13} />
-              <span>Quick Sign-In (Sample Accounts):</span>
+              <span>Quick Fill (Pre-Seeded Demo Accounts):</span>
             </p>
             <div className="grid grid-cols-2 gap-2">
               <button
@@ -162,22 +180,25 @@ export const AuthModal = () => {
 
         {/* Inline Error Alert */}
         {errorMessage && (
-          <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-medium text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300 animate-shake">
+          <div
+            role="alert"
+            className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-medium text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300"
+          >
             {errorMessage}
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-3.5">
-          {/* Registration Extra Fields */}
+        <form onSubmit={handleSubmit} noValidate className="space-y-3.5">
           {!isLogin && (
             <>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Full Name
+                <label htmlFor="auth-name" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Full Name *
                 </label>
                 <div className="relative">
                   <User size={16} className="absolute left-3 top-2.5 text-slate-400" />
                   <input
+                    id="auth-name"
                     type="text"
                     name="name"
                     value={formData.name}
@@ -189,9 +210,9 @@ export const AuthModal = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   I am registering as:
-                </label>
+                </span>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
@@ -219,16 +240,57 @@ export const AuthModal = () => {
                   </button>
                 </div>
               </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="auth-title" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Professional Title
+                  </label>
+                  <div className="relative">
+                    <Briefcase size={14} className="absolute left-3 top-2.5 text-slate-400" />
+                    <input
+                      id="auth-title"
+                      type="text"
+                      name="title"
+                      value={formData.title}
+                      onChange={handleChange}
+                      placeholder={formData.role === 'recruiter' ? 'Talent Partner' : 'Frontend Developer'}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50/50 pl-8 pr-3 py-2 text-xs text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-white"
+                    />
+                  </div>
+                </div>
+
+                {formData.role === 'recruiter' && (
+                  <div>
+                    <label htmlFor="auth-company" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Company Name
+                    </label>
+                    <div className="relative">
+                      <Building2 size={14} className="absolute left-3 top-2.5 text-slate-400" />
+                      <input
+                        id="auth-company"
+                        type="text"
+                        name="company"
+                        value={formData.company}
+                        onChange={handleChange}
+                        placeholder="Acme Corp"
+                        className="w-full rounded-xl border border-slate-200 bg-slate-50/50 pl-8 pr-3 py-2 text-xs text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-white"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
             </>
           )}
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Email Address
+            <label htmlFor="auth-email" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Email Address *
             </label>
             <div className="relative">
               <Mail size={16} className="absolute left-3 top-2.5 text-slate-400" />
               <input
+                id="auth-email"
                 type="email"
                 name="email"
                 value={formData.email}
@@ -240,12 +302,13 @@ export const AuthModal = () => {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Password
+            <label htmlFor="auth-password" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Password *
             </label>
             <div className="relative">
               <Lock size={16} className="absolute left-3 top-2.5 text-slate-400" />
               <input
+                id="auth-password"
                 type="password"
                 name="password"
                 value={formData.password}

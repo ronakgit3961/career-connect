@@ -22,7 +22,8 @@ export const fetchJobs = createAsyncThunk(
           endpoint: 'GET /api/jobs',
           status: 'ERROR',
           duration: Date.now() - startTime,
-          error: err.message
+          error: err.message,
+          isNetworkError: Boolean(err?.isNetworkError || err?.isServerError)
         })
       );
       return rejectWithValue(err.message || 'Failed to fetch jobs');
@@ -50,7 +51,8 @@ export const createJob = createAsyncThunk(
           endpoint: 'POST /api/jobs',
           status: 'ERROR',
           duration: Date.now() - startTime,
-          error: err.message
+          error: err.message,
+          isNetworkError: Boolean(err?.isNetworkError || err?.isServerError)
         })
       );
       return rejectWithValue(err.message || 'Failed to post vacancy');
@@ -78,7 +80,8 @@ export const updateJob = createAsyncThunk(
           endpoint: `PUT /api/jobs/${id}`,
           status: 'ERROR',
           duration: Date.now() - startTime,
-          error: err.message
+          error: err.message,
+          isNetworkError: Boolean(err?.isNetworkError || err?.isServerError)
         })
       );
       return rejectWithValue(err.message || 'Failed to update vacancy');
@@ -106,7 +109,8 @@ export const deleteJob = createAsyncThunk(
           endpoint: `DELETE /api/jobs/${id}`,
           status: 'ERROR',
           duration: Date.now() - startTime,
-          error: err.message
+          error: err.message,
+          isNetworkError: Boolean(err?.isNetworkError || err?.isServerError)
         })
       );
       return rejectWithValue(err.message || 'Failed to delete vacancy');
@@ -119,6 +123,7 @@ const jobsSlice = createSlice({
   initialState: {
     items: [],
     status: 'idle', // 'idle' | 'loading' | 'succeeded' | 'failed'
+    submitting: false,
     error: null,
     filters: {
       search: '',
@@ -192,22 +197,28 @@ const jobsSlice = createSlice({
       })
       // createJob
       .addCase(createJob.pending, (state) => {
-        state.status = 'loading';
+        state.submitting = true;
       })
       .addCase(createJob.fulfilled, (state, action) => {
-        state.status = 'succeeded';
+        state.submitting = false;
         state.items.unshift(action.payload);
       })
-      .addCase(createJob.rejected, (state, action) => {
-        state.status = 'failed';
-        state.error = action.payload;
+      .addCase(createJob.rejected, (state) => {
+        state.submitting = false;
       })
       // updateJob
+      .addCase(updateJob.pending, (state) => {
+        state.submitting = true;
+      })
       .addCase(updateJob.fulfilled, (state, action) => {
+        state.submitting = false;
         const idx = state.items.findIndex((j) => j.id === action.payload.id);
         if (idx !== -1) {
           state.items[idx] = action.payload;
         }
+      })
+      .addCase(updateJob.rejected, (state) => {
+        state.submitting = false;
       })
       // deleteJob
       .addCase(deleteJob.fulfilled, (state, action) => {
@@ -243,31 +254,25 @@ export const selectFilteredJobs = createSelector(
   (items, filters, sortBy) => {
     return items
       .filter((job) => {
-        // Search text match
         if (filters.search) {
           const query = filters.search.toLowerCase();
-          const matchesTitle = job.title.toLowerCase().includes(query);
-          const matchesCompany = job.company.toLowerCase().includes(query);
+          const matchesTitle = job.title?.toLowerCase().includes(query);
+          const matchesCompany = job.company?.toLowerCase().includes(query);
           const matchesSkills = job.skills?.some((s) => s.toLowerCase().includes(query));
           if (!matchesTitle && !matchesCompany && !matchesSkills) return false;
         }
-        // Category match
         if (filters.category !== 'All' && job.category !== filters.category) {
           return false;
         }
-        // Workplace match
         if (filters.workplaceType !== 'All' && job.workplaceType !== filters.workplaceType) {
           return false;
         }
-        // Experience match
         if (filters.experienceLevel !== 'All' && job.experienceLevel !== filters.experienceLevel) {
           return false;
         }
-        // Job Type match
         if (filters.jobType !== 'All' && job.type !== filters.jobType) {
           return false;
         }
-        // Min salary filter
         if (filters.minSalary > 0 && job.maxSalary < filters.minSalary) {
           return false;
         }

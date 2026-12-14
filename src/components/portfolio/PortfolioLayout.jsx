@@ -166,7 +166,7 @@ export const PortfolioLayout = () => {
                   <Icon size={15} />
                   <span>{tab.label}</span>
                   {tab.badge && (
-                    <span className="rounded-full bg-slate-200 px-1.5 py-0.2 text-[10px] font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                    <span className="rounded-full bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                       {tab.badge}
                     </span>
                   )}

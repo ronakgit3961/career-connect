@@ -3,25 +3,15 @@ import { api } from '../services/api';
 
 const AuthContext = createContext();
 
-const DEFAULT_SEEKER = {
-  id: 'user-seeker-1',
-  name: 'Alex Rivera',
-  email: 'alex.rivera@careerconnect.dev',
-  role: 'seeker',
-  title: 'Full-Stack Software Engineer',
-  avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80',
-  company: null,
-  resumeName: 'Alex_Rivera_Resume_2026.pdf'
-};
-
-const DEFAULT_RECRUITER = {
-  id: 'user-recruiter-1',
-  name: 'Sarah Jenkins',
-  email: 'sarah.jenkins@talentpartners.io',
-  role: 'recruiter',
-  title: 'Head of Talent Acquisition',
-  company: 'TechWave Talent Partners',
-  avatar: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=200&q=80'
+const DEMO_ACCOUNTS = {
+  seeker: {
+    email: 'alex.rivera@careerconnect.dev',
+    password: 'password123'
+  },
+  recruiter: {
+    email: 'sarah.jenkins@talentpartners.io',
+    password: 'password123'
+  }
 };
 
 export const AuthProvider = ({ children }) => {
@@ -33,114 +23,141 @@ export const AuthProvider = ({ children }) => {
     }
   });
 
-  const [role, setRole] = useState(() => {
-    try {
-      return localStorage.getItem('cc_active_role') || 'seeker';
-    } catch {
-      return 'seeker';
-    }
-  });
-
   const [user, setUser] = useState(() => {
     try {
+      const savedToken = localStorage.getItem('cc_auth_token');
       const savedUser = localStorage.getItem('cc_user_profile');
-      if (savedUser) return JSON.parse(savedUser);
+      if (savedToken && savedUser) {
+        return JSON.parse(savedUser);
+      }
     } catch {
-      // fallback
+      // ignore invalid storage
     }
-    return role === 'recruiter' ? DEFAULT_RECRUITER : DEFAULT_SEEKER;
+    return null;
   });
 
-  const [savedJobIds, setSavedJobIds] = useState(() => {
+  const [role, setRole] = useState(() => {
     try {
-      const saved = localStorage.getItem('cc_saved_jobs_v1');
-      return saved ? JSON.parse(saved) : ['job-1', 'job-3'];
+      const savedToken = localStorage.getItem('cc_auth_token');
+      const savedUser = localStorage.getItem('cc_user_profile');
+      if (savedToken && savedUser) {
+        const parsed = JSON.parse(savedUser);
+        return parsed?.role || 'guest';
+      }
     } catch {
-      return ['job-1', 'job-3'];
+      // ignore
     }
+    return 'guest';
   });
 
+  const [savedJobIds, setSavedJobIds] = useState([]);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState('login'); // 'login' | 'register'
   const [authLoading, setAuthLoading] = useState(false);
+  const [authSessionChecking, setAuthSessionChecking] = useState(() => {
+    try {
+      return Boolean(localStorage.getItem('cc_auth_token'));
+    } catch {
+      return false;
+    }
+  });
+  const [authError, setAuthError] = useState(null);
 
-  // Sync token and role to localStorage
+  // Sync token & user profile to localStorage
   useEffect(() => {
     try {
-      if (token) {
+      if (token && user) {
         localStorage.setItem('cc_auth_token', token);
+        localStorage.setItem('cc_user_profile', JSON.stringify(user));
+        localStorage.setItem('cc_active_role', user.role);
       } else {
         localStorage.removeItem('cc_auth_token');
+        localStorage.removeItem('cc_user_profile');
+        localStorage.removeItem('cc_active_role');
       }
     } catch (err) {
-      console.warn('Failed to persist auth token', err);
+      console.warn('Failed to persist auth state', err);
     }
-  }, [token]);
+  }, [token, user]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem('cc_active_role', role);
-      localStorage.setItem('cc_user_profile', JSON.stringify(user));
-    } catch (err) {
-      console.warn('Failed to persist user profile', err);
-    }
-  }, [role, user]);
-
-  // Initial load: Fetch saved jobs and user profile from real backend
+  // Verify existing JWT against backend on initial mount
   useEffect(() => {
     let mounted = true;
 
-    async function hydrateAuth() {
-      // If we don't have a token, auto-login with default demo user to get real JWT
+    async function verifySession() {
       if (!token) {
-        try {
-          const email = role === 'recruiter' ? DEFAULT_RECRUITER.email : DEFAULT_SEEKER.email;
-          const authData = await api.login(email, 'password123');
-          if (mounted && authData?.token) {
-            setToken(authData.token);
-            setUser(authData.user);
-          }
-        } catch {
-          // If server is not yet ready, graceful silent fallback
-        }
+        if (mounted) setAuthSessionChecking(false);
+        return;
       }
 
-      // Fetch persisted saved jobs from SQLite
       try {
-        const ids = await api.fetchSavedJobs();
-        if (mounted && Array.isArray(ids)) {
-          setSavedJobIds(ids);
-          localStorage.setItem('cc_saved_jobs_v1', JSON.stringify(ids));
+        const verifiedUser = await api.getMe();
+        if (!mounted) return;
+        setUser(verifiedUser);
+        setRole(verifiedUser.role);
+        setAuthError(null);
+
+        if (verifiedUser.role === 'seeker') {
+          try {
+            const ids = await api.fetchSavedJobs();
+            if (mounted && Array.isArray(ids)) {
+              setSavedJobIds(ids);
+            }
+          } catch {
+            // saved jobs error shouldn't log user out
+          }
+        } else {
+          setSavedJobIds([]);
         }
-      } catch {
-        // Fallback to local storage
+      } catch (err) {
+        if (!mounted) return;
+        if (err.status === 401 || err.status === 404) {
+          // Token expired or invalid -> clear session honestly
+          setToken(null);
+          setUser(null);
+          setRole('guest');
+          setSavedJobIds([]);
+          setAuthError('Your session has expired. Please sign in again.');
+        } else {
+          setAuthError(err.message || 'Unable to verify session with backend server.');
+        }
+      } finally {
+        if (mounted) setAuthSessionChecking(false);
       }
     }
 
-    hydrateAuth();
+    verifySession();
 
     return () => {
       mounted = false;
     };
   }, []);
 
-  // Login handler with real backend verification & JWT storage
   const login = useCallback(async (email, password) => {
     setAuthLoading(true);
+    setAuthError(null);
     try {
       const data = await api.login(email, password);
+      try {
+        localStorage.setItem('cc_auth_token', data.token);
+      } catch {
+        // ignore storage error
+      }
       setToken(data.token);
       setUser(data.user);
       setRole(data.user.role);
 
-      // Refresh saved jobs for this user
-      try {
-        const ids = await api.fetchSavedJobs();
-        if (Array.isArray(ids)) {
-          setSavedJobIds(ids);
+      if (data.user.role === 'seeker') {
+        try {
+          const ids = await api.fetchSavedJobs();
+          if (Array.isArray(ids)) {
+            setSavedJobIds(ids);
+          }
+        } catch {
+          setSavedJobIds([]);
         }
-      } catch {
-        // Ignore
+      } else {
+        setSavedJobIds([]);
       }
 
       setAuthModalOpen(false);
@@ -150,14 +167,20 @@ export const AuthProvider = ({ children }) => {
     }
   }, []);
 
-  // Register handler with real bcrypt hash & SQLite insert
   const register = useCallback(async (userData) => {
     setAuthLoading(true);
+    setAuthError(null);
     try {
       const data = await api.register(userData);
+      try {
+        localStorage.setItem('cc_auth_token', data.token);
+      } catch {
+        // ignore storage error
+      }
       setToken(data.token);
       setUser(data.user);
       setRole(data.user.role);
+      setSavedJobIds([]);
       setAuthModalOpen(false);
       return data.user;
     } finally {
@@ -165,44 +188,48 @@ export const AuthProvider = ({ children }) => {
     }
   }, []);
 
-  // Logout handler
   const logout = useCallback(() => {
     setToken(null);
+    setUser(null);
+    setRole('guest');
+    setSavedJobIds([]);
+    setAuthError(null);
     try {
       localStorage.removeItem('cc_auth_token');
+      localStorage.removeItem('cc_user_profile');
+      localStorage.removeItem('cc_active_role');
+      localStorage.removeItem('cc_saved_jobs_v1');
     } catch {
-      // Ignore
+      // ignore
     }
-    // Reset to seeker demo user
-    setUser(DEFAULT_SEEKER);
-    setRole('seeker');
   }, []);
 
-  // Switch persona with seamless real backend JWT token sync
+  // Switch between pre-seeded demo personas via real backend authentication
   const switchRole = useCallback(
     async (nextRole) => {
-      setRole(nextRole);
-      const targetUser = nextRole === 'recruiter' ? DEFAULT_RECRUITER : DEFAULT_SEEKER;
-      setUser(targetUser);
-
-      // Attempt to acquire real JWT token for the selected persona
-      try {
-        const authData = await api.login(targetUser.email, 'password123');
-        if (authData?.token) {
-          setToken(authData.token);
-          setUser(authData.user);
-        }
-      } catch (err) {
-        console.warn('Could not auto-login demo role to backend:', err.message);
-      }
+      const account = DEMO_ACCOUNTS[nextRole];
+      if (!account) return null;
+      return await login(account.email, account.password);
     },
-    []
+    [login]
   );
 
-  // Toggle Save Job: updates SQLite saved_jobs table with real persistence
+  // Toggle Save Job: updates SQLite saved_jobs table with optimistic UI & rollback on error
   const toggleSaveJob = useCallback(
     async (jobId) => {
+      if (!token || !user) {
+        setAuthModalMode('login');
+        setAuthModalOpen(true);
+        throw new Error('Please sign in with a candidate account to bookmark jobs.');
+      }
+
+      if (role !== 'seeker') {
+        throw new Error('Bookmarking jobs is available for candidate accounts only.');
+      }
+
       const isCurrentlySaved = savedJobIds.includes(jobId);
+      const previousSavedIds = savedJobIds;
+
       // Optimistic state update
       setSavedJobIds((prev) =>
         isCurrentlySaved ? prev.filter((id) => id !== jobId) : [...prev, jobId]
@@ -212,13 +239,15 @@ export const AuthProvider = ({ children }) => {
         const updatedIds = await api.toggleSavedJob(jobId, isCurrentlySaved);
         if (Array.isArray(updatedIds)) {
           setSavedJobIds(updatedIds);
-          localStorage.setItem('cc_saved_jobs_v1', JSON.stringify(updatedIds));
         }
+        return !isCurrentlySaved;
       } catch (err) {
-        console.warn('Failed to sync saved job to backend:', err.message);
+        // Rollback optimistic change on failure
+        setSavedJobIds(previousSavedIds);
+        throw err;
       }
     },
-    [savedJobIds]
+    [token, user, role, savedJobIds]
   );
 
   const isJobSaved = useCallback((jobId) => savedJobIds.includes(jobId), [savedJobIds]);
@@ -238,9 +267,11 @@ export const AuthProvider = ({ children }) => {
       user,
       role,
       token,
-      isAuthenticated: Boolean(token),
-      isRecruiter: role === 'recruiter',
-      isSeeker: role === 'seeker',
+      isAuthenticated: Boolean(token && user),
+      isRecruiter: Boolean(token && user && role === 'recruiter'),
+      isSeeker: Boolean(token && user && role === 'seeker'),
+      authSessionChecking,
+      authError,
       switchRole,
       login,
       register,
@@ -260,6 +291,8 @@ export const AuthProvider = ({ children }) => {
       user,
       role,
       token,
+      authSessionChecking,
+      authError,
       switchRole,
       login,
       register,

@@ -1,22 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { api } from '../api';
 
-const storage = {};
-const mockLocalStorage = {
-  getItem: (k) => storage[k] || null,
-  setItem: (k, v) => { storage[k] = String(v); },
-  removeItem: (k) => { delete storage[k]; },
-  clear: () => { Object.keys(storage).forEach((k) => delete storage[k]); }
-};
-
-// Polyfill window and localStorage for headless Node test runner
-global.window = { localStorage: mockLocalStorage };
-global.localStorage = mockLocalStorage;
-
 describe('Real REST API Client (src/services/api.js)', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    mockLocalStorage.clear();
+    localStorage.clear();
   });
 
   it('fetchJobs: requests /api/jobs and parses json response', async () => {
@@ -42,7 +30,7 @@ describe('Real REST API Client (src/services/api.js)', () => {
   });
 
   it('fetchJobs: attaches Authorization Bearer header when token exists in storage', async () => {
-    mockLocalStorage.setItem('cc_auth_token', 'sample_test_jwt_token_123');
+    localStorage.setItem('cc_auth_token', 'sample_test_jwt_token_123');
 
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
@@ -60,6 +48,30 @@ describe('Real REST API Client (src/services/api.js)', () => {
         })
       })
     );
+  });
+
+  it('fetchJobs: throws clear network error when backend is unreachable', async () => {
+    global.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+
+    await expect(api.fetchJobs()).rejects.toMatchObject({
+      isNetworkError: true,
+      message: expect.stringContaining('Unable to reach the CareerConnect backend server')
+    });
+  });
+
+  it('fetchJobs: throws error on invalid non-JSON 200 response', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new SyntaxError('Unexpected token < in JSON');
+      }
+    });
+
+    await expect(api.fetchJobs()).rejects.toMatchObject({
+      isInvalidResponse: true,
+      message: expect.stringContaining('Invalid JSON response')
+    });
   });
 
   it('applyToJob: rejects with meaningful message on duplicate application (409 Conflict)', async () => {

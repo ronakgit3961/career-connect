@@ -7,6 +7,14 @@ import { incrementApplicantCount } from './jobsSlice';
 export const fetchApplications = createAsyncThunk(
   'applications/fetchApplications',
   async (_, { dispatch, rejectWithValue }) => {
+    const token = typeof window !== 'undefined' && window.localStorage
+      ? window.localStorage.getItem('cc_auth_token')
+      : null;
+
+    if (!token) {
+      return [];
+    }
+
     const startTime = Date.now();
     try {
       const data = await mockApi.fetchApplications();
@@ -24,7 +32,8 @@ export const fetchApplications = createAsyncThunk(
           endpoint: 'GET /api/applications',
           status: 'ERROR',
           duration: Date.now() - startTime,
-          error: err.message
+          error: err.message,
+          isNetworkError: Boolean(err?.isNetworkError || err?.isServerError)
         })
       );
       return rejectWithValue(err.message || 'Failed to fetch applications');
@@ -53,7 +62,8 @@ export const submitApplication = createAsyncThunk(
           endpoint: 'POST /api/applications',
           status: 'ERROR',
           duration: Date.now() - startTime,
-          error: err.message
+          error: err.message,
+          isNetworkError: Boolean(err?.isNetworkError || err?.isServerError)
         })
       );
       return rejectWithValue(err.message || 'Application submission failed');
@@ -66,10 +76,17 @@ export const batchApplyFromCart = createAsyncThunk(
   async ({ cartItems, candidateData }, { dispatch, rejectWithValue }) => {
     const startTime = Date.now();
     try {
-      const newApps = await mockApi.batchApply(cartItems, candidateData);
-      cartItems.forEach((c) => dispatch(incrementApplicantCount(c.jobId)));
-      dispatch(setLastCheckedOut(newApps));
-      dispatch(clearCart());
+      const response = await mockApi.batchApply(cartItems, candidateData);
+      const newApps = Array.isArray(response) ? response : (response?.applications || []);
+      const skippedJobs = Array.isArray(response) ? [] : (response?.skippedJobs || []);
+
+      newApps.forEach((app) => dispatch(incrementApplicantCount(app.jobId)));
+      dispatch(setLastCheckedOut({ applications: newApps, skippedJobs, message: response?.message }));
+
+      if (newApps.length > 0) {
+        dispatch(clearCart());
+      }
+
       dispatch(
         recordRequest({
           endpoint: 'POST /api/applications/batch',
@@ -77,14 +94,15 @@ export const batchApplyFromCart = createAsyncThunk(
           duration: Date.now() - startTime
         })
       );
-      return newApps;
+      return { applications: newApps, skippedJobs, message: response?.message };
     } catch (err) {
       dispatch(
         recordRequest({
           endpoint: 'POST /api/applications/batch',
           status: 'ERROR',
           duration: Date.now() - startTime,
-          error: err.message
+          error: err.message,
+          isNetworkError: Boolean(err?.isNetworkError || err?.isServerError)
         })
       );
       return rejectWithValue(err.message || 'Batch application checkout failed');
@@ -95,10 +113,27 @@ export const batchApplyFromCart = createAsyncThunk(
 export const updateApplicationStatus = createAsyncThunk(
   'applications/updateStatus',
   async ({ appId, newStatus }, { dispatch, rejectWithValue }) => {
+    const startTime = Date.now();
     try {
       await mockApi.updateApplicationStatus(appId, newStatus);
+      dispatch(
+        recordRequest({
+          endpoint: `PATCH /api/applications/${appId}/status`,
+          status: 'SUCCESS',
+          duration: Date.now() - startTime
+        })
+      );
       return { appId, newStatus };
     } catch (err) {
+      dispatch(
+        recordRequest({
+          endpoint: `PATCH /api/applications/${appId}/status`,
+          status: 'ERROR',
+          duration: Date.now() - startTime,
+          error: err.message,
+          isNetworkError: Boolean(err?.isNetworkError || err?.isServerError)
+        })
+      );
       return rejectWithValue(err.message || 'Status update failed');
     }
   }
@@ -112,7 +147,13 @@ const applicationsSlice = createSlice({
     submitting: false,
     error: null
   },
-  reducers: {},
+  reducers: {
+    clearApplications: (state) => {
+      state.items = [];
+      state.status = 'idle';
+      state.error = null;
+    }
+  },
   extraReducers: (builder) => {
     builder
       // fetchApplications
@@ -123,6 +164,7 @@ const applicationsSlice = createSlice({
       .addCase(fetchApplications.fulfilled, (state, action) => {
         state.status = 'succeeded';
         state.items = action.payload;
+        state.error = null;
       })
       .addCase(fetchApplications.rejected, (state, action) => {
         state.status = 'failed';
@@ -145,14 +187,16 @@ const applicationsSlice = createSlice({
       })
       .addCase(batchApplyFromCart.fulfilled, (state, action) => {
         state.submitting = false;
-        state.items.unshift(...action.payload);
+        const created = action.payload?.applications || [];
+        if (created.length > 0) {
+          state.items.unshift(...created);
+        }
       })
       .addCase(batchApplyFromCart.rejected, (state) => {
         state.submitting = false;
       })
       // updateApplicationStatus with Optimistic UI Update & Rollback support
       .addCase(updateApplicationStatus.pending, (state, action) => {
-        // Optimistically apply new status immediately
         if (action.meta && action.meta.arg) {
           const { appId, newStatus } = action.meta.arg;
           const app = state.items.find((a) => a.id === appId);
@@ -171,7 +215,6 @@ const applicationsSlice = createSlice({
         }
       })
       .addCase(updateApplicationStatus.rejected, (state, action) => {
-        // Rollback to previous status if network or transaction rejected
         if (action.meta && action.meta.arg) {
           const { appId } = action.meta.arg;
           const app = state.items.find((a) => a.id === appId);
@@ -184,5 +227,7 @@ const applicationsSlice = createSlice({
       });
   }
 });
+
+export const { clearApplications } = applicationsSlice.actions;
 
 export default applicationsSlice.reducer;
