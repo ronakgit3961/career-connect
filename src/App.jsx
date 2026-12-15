@@ -2,12 +2,10 @@ import React, { useEffect, Suspense, lazy } from 'react';
 import { Routes, Route, useLocation } from 'react-router-dom';
 import { useDispatch } from 'react-redux';
 import { fetchJobs } from './store/slices/jobsSlice';
-import { fetchApplications, clearApplications } from './store/slices/applicationsSlice';
-import { useAuth } from './context/AuthContext';
+import { fetchApplications } from './store/slices/applicationsSlice';
 
 // Common Core Components (Synchronous for instant shell rendering)
 import Navbar from './components/common/Navbar';
-import ConnectionBanner from './components/common/ConnectionBanner';
 import Footer from './components/common/Footer';
 import ToastContainer from './components/common/ToastContainer';
 import Breadcrumbs from './components/common/Breadcrumbs';
@@ -15,6 +13,7 @@ import ProtectedRoute from './components/common/ProtectedRoute';
 import RouteLoadingFallback from './components/common/RouteLoadingFallback';
 
 // Route-Level Code Splitting (React.lazy)
+// Reduces initial JavaScript bundle size and demonstrates production SPA performance
 const HomePage = lazy(() => import('./pages/HomePage'));
 const JobsPage = lazy(() => import('./pages/JobsPage'));
 const JobDetailPage = lazy(() => import('./pages/JobDetailPage'));
@@ -35,31 +34,21 @@ const PortfolioContact = lazy(() => import('./components/portfolio/PortfolioCont
 export const App = () => {
   const dispatch = useDispatch();
   const location = useLocation();
-  const { token, user } = useAuth();
 
   // Scroll restoration on route navigation
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [location.pathname]);
 
-  // Hydrate job listings from real backend API
+  // Hydrate initial data into Redux store
   useEffect(() => {
     dispatch(fetchJobs());
+    dispatch(fetchApplications());
   }, [dispatch]);
 
-  // Keep applications synced with the currently authenticated user session
-  useEffect(() => {
-    if (token && user) {
-      dispatch(fetchApplications());
-    } else {
-      dispatch(clearApplications());
-    }
-  }, [dispatch, token, user?.id, user?.role]);
-
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 transition-colors duration-200 overflow-x-hidden">
+    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 transition-colors duration-200">
       <Navbar />
-      <ConnectionBanner />
       <Breadcrumbs />
 
       <main className="flex-1">
